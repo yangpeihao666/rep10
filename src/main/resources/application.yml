@@ -1,0 +1,68 @@
+# 人事考勤排班系统配置。密钥全部走环境变量，缺省只给非敏感项（端口/开关/割増参数）。
+# 无 Oracle 冒烟：--spring.profiles.active=demo（内存仓储+种子，见 application-demo.yml）
+server:
+  # 8085：订货 8080 / ERP 8081 / 财务 8082 / 门户 8083 / MES 8084，同机联调不冲突
+  port: ${HR_PORT:8085}
+spring:
+  application:
+    name: sky-hr
+  datasource:
+    driver-class-name: oracle.jdbc.OracleDriver
+    url: ${HR_DB_URL:jdbc:oracle:thin:@localhost:1521/FREEPDB1}
+    username: ${HR_DB_USERNAME:sky_hr}
+    password: ${HR_DB_PASSWORD:}
+    type: com.alibaba.druid.pool.DruidDataSource
+  kafka:
+    bootstrap-servers: ${HR_KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: sky-hr
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    producer:
+      acks: all
+mybatis:
+  # 注解式 Mapper（HrMapper），无 XML；map-underscore 保留与 MES 一致口径
+  configuration:
+    map-underscore-to-camel-case: true
+pagehelper:
+  helper-dialect: oracle
+  reasonable: true
+sky:
+  hr:
+    jwt:
+      # 必须环境变量注入长随机串；为空启动报错，防默认密钥裸奔（demo profile 除外）
+      secret: ${HR_JWT_SECRET:}
+      ttl-millis: ${HR_JWT_TTL_MILLIS:7200000}
+    oidc:
+      # 集团统一登录（Keycloak realm sky-group）：默认关，关时只认本地 JWT；
+      # 开启后本地账密与统一登录并行，有效角色=本地∩令牌，未建档拒绝。
+      enabled: ${HR_OIDC_ENABLED:${OIDC_ENABLED:false}}
+      issuer-uri: ${HR_OIDC_ISSUER_URI:${OIDC_ISSUER_URI:}}
+      jwks-uri: ${HR_OIDC_JWKS_URI:${OIDC_JWKS_URI:}}
+      client-id: ${HR_OIDC_CLIENT_ID:${OIDC_CLIENT_ID:hr}}
+      audience: ${HR_OIDC_AUDIENCE:${OIDC_AUDIENCE:}}
+    kafka:
+      # 默认关：无 Kafka 也能启动演示（/api/integration/simulate 走同一处理链，Outbox 只落库）
+      enabled: ${HR_KAFKA_ENABLED:false}
+      hr-topic: ${HR_KAFKA_HR_TOPIC:hr-events}
+      store-topic: ${HR_KAFKA_STORE_TOPIC:store-events}
+    payroll:
+      # 割増参数（日本劳动法演示口径，可按就業規則调整）：残業1.25 / 深夜+0.25叠加 / 休日1.35
+      overtime-rate: ${HR_OVERTIME_RATE:1.25}
+      night-premium: ${HR_NIGHT_PREMIUM:0.25}
+      holiday-rate: ${HR_HOLIDAY_RATE:1.35}
+      # 月薪折算时薪的分母（演示160h/月）
+      monthly-standard-hours: ${HR_MONTHLY_STANDARD_HOURS:160}
+    shift:
+      # 36協定演示参数：月残業上限45h / 年360h；覆盖率：营业9-23时，通常2人/高峰3人
+      monthly-overtime-limit-minutes: ${HR_MONTHLY_OVERTIME_LIMIT_MINUTES:2700}
+      yearly-overtime-limit-minutes: ${HR_YEARLY_OVERTIME_LIMIT_MINUTES:21600}
+      open-hour: ${HR_OPEN_HOUR:9}
+      close-hour: ${HR_CLOSE_HOUR:23}
+      default-required: ${HR_DEFAULT_REQUIRED:2}
+      peak-required: ${HR_PEAK_REQUIRED:3}
+      peak-hours: ${HR_PEAK_HOURS:11-14,17-21}
+    admin-bootstrap:
+      # 首次启动初始化管理员：仅库中无 HR 角色且两变量都设置时创建
+      username: ${HR_ADMIN_USERNAME:}
+      password: ${HR_ADMIN_PASSWORD:}

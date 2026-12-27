@@ -121,6 +121,10 @@ public interface HrMapper {
     Map<String, Object> eventLogById(@Param("id") long id);
     @Insert("INSERT INTO hr_event_log (id, event_id, topic, event_type, payload_json, status, created_at) VALUES (#{m.id}, #{m.eventId}, #{m.topic}, #{m.eventType}, #{m.payloadJson}, #{m.status}, TO_TIMESTAMP(#{m.createdAt},'YYYY-MM-DD HH24:MI:SS'))")
     int insertEventLog(@Param("m") Map<String, Object> m);
+    @Update("UPDATE hr_event_log SET event_id=#{m.eventId}, topic=#{m.topic}, event_type=#{m.eventType}, payload_json=#{m.payloadJson}, status=#{m.status}, created_at=TO_TIMESTAMP(#{m.createdAt},'YYYY-MM-DD HH24:MI:SS') WHERE id=#{m.id}")
+    int updateEventLog(@Param("m") Map<String, Object> m);
+    @Delete("DELETE FROM hr_event_log WHERE event_id=#{eventId}")
+    int deleteEventLog(@Param("eventId") String eventId);
 
     @Select("SELECT id AS \"id\", event_id AS \"eventId\", topic AS \"topic\", event_type AS \"eventType\", payload_json AS \"payloadJson\", error_message AS \"errorMessage\", status AS \"status\", retry_count AS \"retryCount\", TO_CHAR(created_at,'YYYY-MM-DD HH24:MI:SS') AS \"createdAt\", TO_CHAR(updated_at,'YYYY-MM-DD HH24:MI:SS') AS \"updatedAt\" FROM hr_exception ORDER BY id")
     List<Map<String, Object>> listExceptionRow();

@@ -214,6 +214,7 @@ final class DemoSeed {
                                             Map<Long, List<WorkTimeCalculator.DayInput>> byEmp) {
         RuleParams params = new RuleParams();
         Map<String, BigDecimal> storeTotals = new TreeMap<>();
+        Map<String, Integer> storeCounts = new TreeMap<>();
         for (Emp e : EMPS) {
             PayrollCalculator.Payslip slip = PayrollCalculator.calculate(
                     new PayrollCalculator.EmployeePayInput(e.type(),
@@ -230,6 +231,7 @@ final class DemoSeed {
                     "nightMinutes", slip.nightMinutes(), "holidayMinutes", slip.holidayMinutes(),
                     "workDays", slip.workDays(), "status", "CLOSED"));
             storeTotals.merge(e.store(), slip.totalPay(), BigDecimal::add);
+            storeCounts.merge(e.store(), 1, Integer::sum);
         }
         db.insertMonthClose(R.of("id", seq++, "month", month.toString(), "locked", 1,
                 "unlockStatus", "NONE", "closedBy", "admin",
@@ -237,12 +239,18 @@ final class DemoSeed {
                 "unlockRequestedBy", null));
         for (Map.Entry<String, BigDecimal> en : storeTotals.entrySet()) {
             String eventId = "LABOR_COST_CLOSED-" + month + "-" + en.getKey();
-            Map<String, Object> payload = R.of("month", month.toString(), "storeCode", en.getKey(),
-                    "costCenter", en.getKey(), "amount", en.getValue().toPlainString(),
-                    "currency", "JPY");
-            Map<String, Object> envelope = R.of("eventId", eventId, "eventType", "LABOR_COST_CLOSED",
-                    "contractVersion", 1, "occurredAt", month.plusMonths(1).atDay(1).atTime(10, 0).toString(),
-                    "source", "sky-hr", "aggregateId", month + ":" + en.getKey(), "payload", payload);
+            // 财务契约 payload：contractVersion/storeCode/month/totalLaborCost（金额字符串）/employeeCount
+            String total = en.getValue().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+            Map<String, Object> payload = R.of("contractVersion", 1, "month", month.toString(),
+                    "storeCode", en.getKey(), "costCenter", en.getKey(),
+                    "totalLaborCost", total, "amount", total,
+                    "employeeCount", storeCounts.getOrDefault(en.getKey(), 0),
+                    "aggregateVersion", 1, "currency", "JPY");
+            Map<String, Object> envelope = R.of("eventId", eventId, "contractVersion", 1,
+                    "eventType", "LABOR_COST_CLOSED",
+                    "aggregateId", month + ":" + en.getKey(), "aggregateVersion", 1,
+                    "occurredAt", month.plusMonths(1).atDay(1).atTime(10, 0).toString(),
+                    "source", "sky-hr", "payload", payload);
             db.insertOutbox(R.of("id", seq++, "eventId", eventId, "topic", "hr-events",
                     "eventType", "LABOR_COST_CLOSED", "aggregateId", month + ":" + en.getKey(),
                     "payloadJson", JSON.toJSONString(envelope), "status", "PENDING", "attempts", 0,

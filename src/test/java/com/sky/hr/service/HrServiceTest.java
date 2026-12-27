@@ -180,7 +180,17 @@ class HrServiceTest {
         asHr();
         Map<String, Object> reclosed = payroll.closeMonth(R.of("month", lastMonth));
         assertEquals(false, reclosed.get("alreadyClosed"));
-        assertEquals(outboxBefore, mapper.listOutbox().size()); // eventId幂等不重发
+        // 解锁重结=修正事件：每店新 eventId（-v2）+aggregateVersion 递增+correctionOf，
+        // 财务据此红冲重记，不再被旧 eventId 幂等挡下
+        assertEquals(outboxBefore + 3, mapper.listOutbox().size());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> reStores = (List<Map<String, Object>>) reclosed.get("stores");
+        for (Map<String, Object> s : reStores) {
+            assertEquals(2, R.int0(s, "aggregateVersion"));
+            assertTrue(R.str(s, "eventId").endsWith("-v2"), R.str(s, "eventId"));
+            assertEquals("LABOR_COST_CLOSED-" + lastMonth + "-" + s.get("storeCode"),
+                    s.get("correctionOf"));
+        }
         asManager();
         assertThrows(BizException.class, () -> attendance.approveCorrection(R.lng(corr, "id")));
     }
@@ -195,9 +205,26 @@ class HrServiceTest {
         List<Map<String, Object>> stores = (List<Map<String, Object>>) res.get("stores");
         assertEquals(3, stores.size());
         for (Map<String, Object> s : stores) {
-            assertTrue(R.str(s, "amount").matches("\\d+")); // 金额字符串
+            // 财务契约：金额字符串 2 位小数 + employeeCount
+            assertTrue(R.str(s, "totalLaborCost").matches("\\d+\\.\\d{2}"),
+                    R.str(s, "totalLaborCost"));
+            assertTrue(R.int0(s, "employeeCount") > 0);
             assertEquals(s.get("storeCode"), s.get("costCenter"));
         }
+        // Outbox 原文信封：顶层 contractVersion/aggregateVersion，payload 财务契约字段
+        Map<String, Object> labor = mapper.listOutbox().stream()
+                .filter(o -> "LABOR_COST_CLOSED".equals(R.str(o, "eventType"))
+                        && R.str(o, "aggregateId").startsWith(month))
+                .findFirst().orElseThrow();
+        com.alibaba.fastjson.JSONObject env =
+                com.alibaba.fastjson.JSON.parseObject(R.str(labor, "payloadJson"));
+        assertEquals(1, env.getIntValue("contractVersion"));
+        assertEquals(1, env.getIntValue("aggregateVersion"));
+        com.alibaba.fastjson.JSONObject pl = env.getJSONObject("payload");
+        assertEquals(1, pl.getIntValue("contractVersion"));
+        assertEquals(month, pl.getString("month"));
+        assertTrue(pl.getString("totalLaborCost").matches("\\d+\\.\\d{2}"));
+        assertTrue(pl.getIntValue("employeeCount") > 0);
         long laborEvents = mapper.listOutbox().stream()
                 .filter(o -> "LABOR_COST_CLOSED".equals(R.str(o, "eventType"))).count();
         assertEquals(6, laborEvents); // 上月3 + 本月3

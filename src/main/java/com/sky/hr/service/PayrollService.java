@@ -98,9 +98,12 @@ public class PayrollService {
 
     /**
      * 月结（人事）：算工资落库 -> 锁定 -> 按门店发 LABOR_COST_CLOSED（同事务）。
+     * payload 按财务契约：contractVersion/storeCode/month/totalLaborCost
+     * （金额字符串 2 位小数）/employeeCount，信封顶层带 aggregateVersion。
      * 幂等：已锁定月份重复调用直接返回 alreadyClosed，不重算不重发；
-     * 解锁后再次月结重算，但事件 eventId 确定性幂等键防财务重复记成本
-     * （金额变化的更正事件为已知限制，见设计说明）。
+     * 解锁后再次月结 = 修正事件：新 eventId（...-vN）、aggregateVersion 递增、
+     * 带 correctionOf 指向上一版 eventId，财务据此红冲旧凭证后按新版重记，
+     * 净额只认修正后金额（不再是旧版 eventId 幂等挡下修正）。
      */
     @Transactional
     public Map<String, Object> closeMonth(Map<String, Object> body) {
@@ -131,13 +134,38 @@ public class PayrollService {
         for (Map<String, Object> st : storeTotals(month)) {
             String storeCode = R.str(st, "storeCode");
             String amount = R.str(st, "amount");
-            String eventId = outboxService.publish("LABOR_COST_CLOSED",
-                    month + ":" + storeCode,
-                    R.of("month", month.toString(), "storeCode", storeCode,
-                            "costCenter", storeCode, "amount", amount, "currency", "JPY"),
-                    "LABOR_COST_CLOSED-" + month + "-" + storeCode);
-            stores.add(R.of("storeCode", storeCode, "costCenter", storeCode,
-                    "amount", amount, "eventId", eventId));
+            int employeeCount = R.int0(st, "employeeCount");
+            String aggregateId = month + ":" + storeCode;
+            // 上一版事件（同聚合）：有则本次为修正，版本递增+correctionOf 指向上一版
+            List<Map<String, Object>> prior = new ArrayList<>();
+            for (Map<String, Object> o : mapper.listOutbox()) {
+                if ("LABOR_COST_CLOSED".equals(R.str(o, "eventType"))
+                        && aggregateId.equals(R.str(o, "aggregateId"))) prior.add(o);
+            }
+            int version = prior.size() + 1;
+            String correctionOf = prior.isEmpty() ? null
+                    : R.str(prior.get(prior.size() - 1), "eventId");
+            String eventId = "LABOR_COST_CLOSED-" + month + "-" + storeCode
+                    + (version > 1 ? "-v" + version : "");
+            Map<String, Object> payload = R.of("contractVersion", 1,
+                    "month", month.toString(), "storeCode", storeCode,
+                    "costCenter", storeCode, "totalLaborCost", amount, "amount", amount,
+                    "employeeCount", employeeCount, "currency", "JPY");
+            if (new BigDecimal(amount).signum() <= 0) {
+                // 零人件费不发事件（财务凭证金额不能为零，契约口径），视图标注跳过
+                stores.add(R.of("storeCode", storeCode, "costCenter", storeCode,
+                        "amount", amount, "totalLaborCost", amount,
+                        "employeeCount", employeeCount, "skippedZero", true));
+                continue;
+            }
+            outboxService.publish("LABOR_COST_CLOSED", aggregateId, payload,
+                    eventId, version, correctionOf);
+            Map<String, Object> view = R.of("storeCode", storeCode, "costCenter", storeCode,
+                    "amount", amount, "totalLaborCost", amount,
+                    "employeeCount", employeeCount, "eventId", eventId,
+                    "aggregateVersion", version);
+            if (correctionOf != null) view.put("correctionOf", correctionOf);
+            stores.add(view);
         }
         Map<String, Object> view = attendanceService.monthCloseView(
                 mapper.monthCloseByMonth(month.toString()));
@@ -164,17 +192,21 @@ public class PayrollService {
                 "totalAmount", total.toPlainString());
     }
 
-    /** 按门店汇总当月已落库工资总额（金额字符串，财务事件口径）。 */
+    /** 按门店汇总当月已落库工资总额+人数（金额字符串 2 位小数，财务事件口径）。 */
     private List<Map<String, Object>> storeTotals(YearMonth month) {
         Map<String, BigDecimal> totals = new TreeMap<>();
+        Map<String, Integer> counts = new TreeMap<>();
         for (Map<String, Object> row : mapper.listPayroll()) {
             if (!month.toString().equals(R.str(row, "month"))) continue;
             totals.merge(R.str(row, "storeCode"), R.bd0(row, "totalPay"), BigDecimal::add);
+            counts.merge(R.str(row, "storeCode"), 1, Integer::sum);
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, BigDecimal> e : totals.entrySet()) {
             out.add(R.of("storeCode", e.getKey(), "costCenter", e.getKey(),
-                    "amount", e.getValue().toPlainString()));
+                    "amount", e.getValue().setScale(2, java.math.RoundingMode.HALF_UP)
+                            .toPlainString(),
+                    "employeeCount", counts.getOrDefault(e.getKey(), 0)));
         }
         return out;
     }

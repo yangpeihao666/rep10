@@ -391,6 +391,6 @@ INSERT INTO hr_payroll VALUES (401,1,'2026-11','SH001','FULL_TIME',380000,23750,
 INSERT INTO hr_payroll VALUES (402,2,'2026-11','SH001','PART_TIME',100000,0,0,0,8000,108000,4800,0,0,0,16,'CLOSED');
 INSERT INTO hr_payroll VALUES (403,8,'2026-11','SH001','ARUBAITO',66000,0,2750,0,5000,73750,3600,0,600,0,12,'CLOSED');
 INSERT INTO hr_month_close VALUES (501,'2026-11',1,'NONE','admin',TIMESTAMP '2026-12-01 10:00:00',NULL);
-INSERT INTO hr_outbox VALUES (601,'LABOR_COST_CLOSED-2026-11-SH001','hr-events','LABOR_COST_CLOSED','2026-11:SH001','{"eventId":"LABOR_COST_CLOSED-2026-11-SH001","eventType":"LABOR_COST_CLOSED","contractVersion":1,"source":"sky-hr","aggregateId":"2026-11:SH001","payload":{"month":"2026-11","storeCode":"SH001","costCenter":"SH001","amount":"600500","currency":"JPY"}}','PENDING',0,TIMESTAMP '2026-12-01 10:00:00',NULL);
+INSERT INTO hr_outbox VALUES (601,'LABOR_COST_CLOSED-2026-11-SH001','hr-events','LABOR_COST_CLOSED','2026-11:SH001','{"eventId":"LABOR_COST_CLOSED-2026-11-SH001","contractVersion":1,"eventType":"LABOR_COST_CLOSED","aggregateId":"2026-11:SH001","aggregateVersion":1,"occurredAt":"2026-12-01T10:00:00","source":"sky-hr","payload":{"contractVersion":1,"month":"2026-11","storeCode":"SH001","costCenter":"SH001","totalLaborCost":"600500.00","amount":"600500.00","employeeCount":10,"currency":"JPY","aggregateVersion":1}}','PENDING',0,TIMESTAMP '2026-12-01 10:00:00',NULL);
 COMMIT;
 

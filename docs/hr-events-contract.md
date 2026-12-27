@@ -22,24 +22,29 @@ Kafka 事件 `hr-events` 联动：HR 月结关闭后按门店/成本中心发出
 
 ### 2.1 信封
 
-所有事件统一信封，payload 内重复 `eventId` / `eventType` / `occurredAt`
-（三层同值，读哪层一致，与集团既有事件契约同口径）：
+所有事件统一信封（八系统口径）：顶层
+`eventId/contractVersion/eventType/aggregateId/aggregateVersion/occurredAt/payload`，
+payload 内同步 `contractVersion/aggregateVersion`（修正事件另带
+`correctionOf` 两层同值）；消费方顶层优先、兼容 payload 旧位置，
+财务校验 contractVersion 顶层优先。
 
 ```json
 {
-  "eventId": "uuid",
+  "eventId": "LABOR_COST_CLOSED-2026-12-SH001",
+  "contractVersion": 1,
   "eventType": "LABOR_COST_CLOSED",
-  "aggregateId": "laborCost:2026-12:SH001",
+  "aggregateId": "2026-12:SH001",
+  "aggregateVersion": 1,
   "occurredAt": "2026-12-31T23:00:00",
-  "payload": { "contractVersion": 1 }
+  "payload": { "contractVersion": 1, "aggregateVersion": 1 }
 }
 ```
 
-- `eventId`：全局唯一（UUID），生产者生成；同一月结重发必须换新
-  `eventId` 或沿用原 `eventId` 均可（财务两级幂等都覆盖，见 §2.3），
-  但不同业务月/门店的事件禁止复用同一 `eventId`。
-- `aggregateId`：`laborCost:{month}:{storeCode}`，如
-  `laborCost:2026-12:SH001`。
+- `eventId`：确定性生成，禁止随机。首次月结
+  `LABOR_COST_CLOSED-{month}-{storeCode}`；解锁重结修正事件追加 `-vN`。
+  缺 eventId 的入站事件消费方拒绝进异常队列。
+- `aggregateId`：`{month}:{storeCode}`，如 `2026-12:SH001`；
+  `aggregateVersion` 首次 1、每次解锁重结递增。
 - `occurredAt`：月结关闭时间，ISO 格式 `yyyy-MM-ddTHH:mm:ss`。
   注意它不是业务月归属依据——归属只认 payload `month`（跨月补发、
   锁定期顺延都不串月，见 §4.3）。
@@ -160,21 +165,15 @@ Kafka 事件 `hr-events` 联动：HR 月结关闭后按门店/成本中心发出
 
 ### 3.3 修正口径（月结后发现差错）
 
-二选一已定：**红冲重发，不做差额调整、不做版本比较**（无
-`closingVersion` 字段，与 POS 日结的版本口径不同——月结一月一次，
-修正是低频人工流程）：
-
-1. HR 侧先修正月结数据并留痕（原月结单作废/更正记录）；
-2. 财务侧红冲原人件费凭证（凭证页按来源 `LABOR_COST_CLOSED` +
-   `sourceNo={month}:{storeCode}` 定位）；
-3. HR 同业务月+门店重发 `LABOR_COST_CLOSED`（**新 `eventId`**，
-   金额为修正后全量）。红冲后的原凭证不挡重发（二级防重只认未红冲
-   凭证），新凭证正常生成；损益净额 = 原凭证 + 红冲 + 新凭证，
-   只认修正后金额。
-
-未红冲直接重发修正金额会被二级防重跳过（财务不采信新金额），
-这是防重复记账的预期行为，不是故障。业务月期间已锁定时红冲与重记
-一并落下一开放期，已締め期间不回改，损益按业务月归属不变。
+已定口径：**修正事件自动红冲重记，不做差额调整**。HR 解锁重结时
+自动生成修正事件：新 `eventId`（`-vN`）、`aggregateVersion` 递增、
+带 `correctionOf` 指向上一版 eventId、金额为修正后全量。财务收到
+带 correctionOf 的事件时，先红冲同业务键（`{month}:{storeCode}`）
+未红冲旧凭证，再按新版全量重记；损益净额只认修正后金额。
+无 correctionOf 的同键重发仍被二级防重跳过（防重复记账）。
+业务月期间已锁定时红冲与重记一并落下一开放期，已締め期间不回改，
+损益按业务月归属不变。人工红冲后同键重发（无 correctionOf）亦可，
+红冲后原凭证不挡重发。
 
 ## 4. 财务凭证与损益口径
 
@@ -251,3 +250,15 @@ Kafka 事件 `hr-events` 联动：HR 月结关闭后按门店/成本中心发出
 - 财务消费开关 `FINANCE_KAFKA_ENABLED` 默认关，topic 可用
   `FINANCE_HR_TOPIC` 改名（默认 `hr-events`）；无 Kafka 时用模拟
   入口走同一处理链联调（§2.6）。
+
+## 7. 集成可靠性（八系统统一口径）
+
+- 幂等先登记唯一键再处理；Kafka ack-mode manual、max-poll-records 50。
+- Outbox 发布批量上限 50、失败指数退避封顶 300s、达 8 次转 DEAD 死信，
+  `POST /api/integration/outbox/{id}/replay` 重放。
+- 解析失败/校验失败进异常队列保留原文；异常自动重试退避封顶 30 分钟、
+  单轮上限 20、达 5 次转 DEAD，人工 retry/close 保留。
+- 健康端点 `GET /api/integration/health`：Outbox 积压/死信/最旧待发、
+  异常 OPEN/DEAD 计数（有死信为 DEGRADED）。
+- 契约测试：生产端原文由 `HrIntegrationContractTest#契约原文落盘` 生成，
+  财务 `ContractFeedTest` 原文喂消费链（禁止手搓样本）。

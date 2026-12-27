@@ -18,6 +18,9 @@ spring:
       group-id: sky-hr
       auto-offset-reset: earliest
       enable-auto-commit: false
+      max-poll-records: 50   # 批量上限，防单轮拉取洪峰
+    listener:
+      ack-mode: manual       # 手动 ack：处理完（成功/幂等/进异常）才确认偏移
     producer:
       acks: all
 mybatis:
